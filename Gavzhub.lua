@@ -1,0 +1,554 @@
+-- AzhLam Key System v5.1 (15h Session Timer + Safe File Fallback)
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+local DISCORD_LINK = "https://discord.gg/qycypeyTDG"
+local GET_KEY_LINK = "https://sitetop.net/j1uqBs"
+local REQUIRED_KEY = "-AZHLAM-FREE-FJNK7A28-"
+
+local KEY_DURATION_SECONDS = 15 * 3600 -- 15 tiếng
+local SESSION_FILE = "AzhLam_KeySession_v1.json"
+
+local function runMainScript()
+	-- Gắn code chính của hub vào đây, ví dụ:
+	loadstring(game:HttpGet("https://raw.githubusercontent.com/bloxfruitsnokey/Redz-Hub/refs/heads/main/Gavz/v5.luau"))()
+end
+
+local function hasFileApi()
+	return type(isfile) == "function" and type(readfile) == "function" and type(writefile) == "function"
+end
+
+local function saveKeySession(keyStr)
+	if not hasFileApi() then return false end
+	local expiresAt = os.time() + KEY_DURATION_SECONDS
+	local payload = string.format('{"key":"%s","expires":%d}', tostring(keyStr), expiresAt)
+	local ok = pcall(function()
+		writefile(SESSION_FILE, payload)
+	end)
+	return ok
+end
+
+local function clearKeySession()
+	if not hasFileApi() then return end
+	pcall(function()
+		if isfile(SESSION_FILE) and type(delfile) == "function" then
+			delfile(SESSION_FILE)
+		elseif isfile(SESSION_FILE) then
+			writefile(SESSION_FILE, "")
+		end
+	end)
+end
+
+local function getRemainingSessionSeconds()
+	if not hasFileApi() then return 0 end
+	local ok, content = pcall(function()
+		if isfile(SESSION_FILE) then
+			return readfile(SESSION_FILE)
+		end
+		return nil
+	end)
+	if not ok or type(content) ~= "string" or content == "" then
+		return 0
+	end
+
+	local savedKey = content:match('"key"%s*:%s*"([^"]*)"')
+	local expiresAt = tonumber(content:match('"expires"%s*:%s*(%d+)'))
+	if not savedKey or not expiresAt then
+		clearKeySession()
+		return 0
+	end
+
+	-- Nếu bạn đổi REQUIRED_KEY mới trên GitHub thì key cũ cũng hết hiệu lực luôn
+	if savedKey ~= REQUIRED_KEY then
+		clearKeySession()
+		return 0
+	end
+
+	local remaining = expiresAt - os.time()
+	if remaining <= 0 then
+		clearKeySession()
+		return 0
+	end
+
+	return remaining
+end
+
+local function formatCountdown(sec)
+	sec = math.max(0, math.floor(sec))
+	local h = math.floor(sec / 3600)
+	local m = math.floor((sec % 3600) / 60)
+	local s = sec % 60
+	return string.format("%02dh:%02dm:%02ds", h, m, s)
+end
+
+-- Tự động vào thẳng nếu còn hạn 15h
+local initialRemaining = getRemainingSessionSeconds()
+if initialRemaining > 0 then
+	task.defer(function()
+		runMainScript()
+	end)
+	return
+end
+
+-- Xóa UI cũ nếu chạy lại
+local oldGui = LocalPlayer:FindFirstChild("PlayerGui") and LocalPlayer.PlayerGui:FindFirstChild("AzhLam_Glow_KeyUI")
+if oldGui then oldGui:Destroy() end
+pcall(function()
+	local core = game:GetService("CoreGui")
+	if core:FindFirstChild("AzhLam_Glow_KeyUI") then
+		core.AzhLam_Glow_KeyUI:Destroy()
+	end
+end)
+
+local sg = Instance.new("ScreenGui")
+sg.Name = "AzhLam_Glow_KeyUI"
+sg.ResetOnSpawn = false
+sg.IgnoreGuiInset = true
+sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local parentOk = pcall(function()
+	sg.Parent = game:GetService("CoreGui")
+end)
+if not parentOk or not sg.Parent then
+	sg.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local function addCorner(inst, px)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, px)
+	c.Parent = inst
+	return c
+end
+
+local function attachPressEffect(btn, stroke, defaultStrokeTransparency)
+	local baseSize = btn.Size
+	local pressedSize = UDim2.new(
+		baseSize.X.Scale,
+		baseSize.X.Offset - 4,
+		baseSize.Y.Scale,
+		baseSize.Y.Offset - 3
+	)
+
+	btn.MouseButton1Down:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = pressedSize
+		}):Play()
+		if stroke then
+			TweenService:Create(stroke, TweenInfo.new(0.08), { Transparency = 0.05 }):Play()
+		end
+	end)
+
+	btn.MouseButton1Up:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Size = baseSize
+		}):Play()
+		if stroke then
+			TweenService:Create(stroke, TweenInfo.new(0.14), { Transparency = defaultStrokeTransparency or 0.45 }):Play()
+		end
+	end)
+
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = baseSize
+		}):Play()
+		if stroke then
+			TweenService:Create(stroke, TweenInfo.new(0.14), { Transparency = defaultStrokeTransparency or 0.45 }):Play()
+		end
+	end)
+end
+
+local function copyText(txt)
+	local ok = pcall(function()
+		if setclipboard then
+			setclipboard(txt)
+		elseif toclipboard then
+			toclipboard(txt)
+		else
+			error("no clipboard")
+		end
+	end)
+	return ok
+end
+
+local DimBackdrop = Instance.new("Frame")
+DimBackdrop.Name = "DimBackdrop"
+DimBackdrop.Size = UDim2.new(1, 0, 1, 0)
+DimBackdrop.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+DimBackdrop.BackgroundTransparency = 1
+DimBackdrop.BorderSizePixel = 0
+DimBackdrop.ZIndex = 1
+DimBackdrop.Parent = sg
+
+TweenService:Create(DimBackdrop, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+	BackgroundTransparency = 0.48
+}):Play()
+
+local SnowLayer = Instance.new("Frame")
+SnowLayer.Name = "SnowLayer"
+SnowLayer.Size = UDim2.new(1, 0, 1, 0)
+SnowLayer.BackgroundTransparency = 1
+SnowLayer.ZIndex = 2
+SnowLayer.Parent = sg
+
+local rng = Random.new()
+
+for i = 1, 20 do
+	local flake = Instance.new("Frame")
+	local sz = rng:NextInteger(3, 6)
+	local startX = rng:NextNumber(0.02, 0.98)
+	local driftX = rng:NextNumber(-0.06, 0.06)
+	local fallTime = rng:NextNumber(3.6, 6.8)
+
+	flake.Size = UDim2.new(0, sz, 0, sz)
+	flake.Position = UDim2.new(startX, 0, rng:NextNumber(-0.2, 0.9), 0)
+	flake.BackgroundColor3 = (i % 5 == 0) and Color3.fromRGB(220, 252, 231) or Color3.fromRGB(255, 255, 255)
+	flake.BackgroundTransparency = rng:NextNumber(0.2, 0.65)
+	flake.BorderSizePixel = 0
+	flake.ZIndex = 2
+	flake.Parent = SnowLayer
+	addCorner(flake, 99)
+
+	task.spawn(function()
+		task.wait(rng:NextNumber(0, 1.5))
+		while flake.Parent do
+			local x0 = rng:NextNumber(0.02, 0.98)
+			local x1 = math.clamp(x0 + driftX, 0.01, 0.99)
+			flake.Position = UDim2.new(x0, 0, -0.05, 0)
+			flake.BackgroundTransparency = rng:NextNumber(0.18, 0.55)
+
+			local fallTween = TweenService:Create(
+				flake,
+				TweenInfo.new(fallTime, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut),
+				{
+					Position = UDim2.new(x1, 0, 1.06, 0),
+					BackgroundTransparency = rng:NextNumber(0.35, 0.78)
+				}
+			)
+			fallTween:Play()
+			fallTween.Completed:Wait()
+		end
+	end)
+end
+
+local TitleWrap = Instance.new("Frame")
+TitleWrap.Name = "TitleWrap"
+TitleWrap.BackgroundTransparency = 1
+TitleWrap.AnchorPoint = Vector2.new(0.5, 0.5)
+TitleWrap.Position = UDim2.new(0.5, 0, 0.24, 0)
+TitleWrap.Size = UDim2.new(0, 380, 0, 74)
+TitleWrap.ZIndex = 4
+TitleWrap.Parent = sg
+
+local MainTitle = Instance.new("TextLabel")
+MainTitle.BackgroundTransparency = 1
+MainTitle.Size = UDim2.new(1, 0, 0, 44)
+MainTitle.Font = Enum.Font.GothamBlack
+MainTitle.Text = "AZHLAM HUB"
+MainTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+MainTitle.TextSize = 34
+MainTitle.ZIndex = 4
+MainTitle.Parent = TitleWrap
+
+local TitleGrad = Instance.new("UIGradient")
+TitleGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(74, 222, 128)),
+	ColorSequenceKeypoint.new(0.45, Color3.fromRGB(255, 255, 255)),
+	ColorSequenceKeypoint.new(0.7, Color3.fromRGB(163, 230, 53)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(250, 204, 21))
+})
+TitleGrad.Parent = MainTitle
+
+local SubTitle = Instance.new("TextLabel")
+SubTitle.BackgroundTransparency = 1
+SubTitle.Position = UDim2.new(0, 0, 0, 42)
+SubTitle.Size = UDim2.new(1, 0, 0, 22)
+SubTitle.Font = Enum.Font.GothamBold
+SubTitle.Text = "KEY HẠN 15H • EXCLUSIVE KEY SYSTEM"
+SubTitle.TextColor3 = Color3.fromRGB(210, 255, 225)
+SubTitle.TextSize = 12
+SubTitle.ZIndex = 4
+SubTitle.Parent = TitleWrap
+
+local Card = Instance.new("Frame")
+Card.Name = "KeyCard"
+Card.AnchorPoint = Vector2.new(0.5, 0.5)
+Card.Position = UDim2.new(0.5, 0, 0.56, 0)
+Card.Size = UDim2.new(0, 260, 0, 185)
+Card.BackgroundColor3 = Color3.fromRGB(24, 26, 33)
+Card.ClipsDescendants = true
+Card.Active = true
+Card.ZIndex = 5
+Card.Parent = sg
+addCorner(Card, 22)
+
+local AuraGlow = Instance.new("Frame")
+AuraGlow.Name = "AuraGlow"
+AuraGlow.AnchorPoint = Vector2.new(0.5, 0.5)
+AuraGlow.Position = Card.Position
+AuraGlow.Size = UDim2.new(0, 354, 0, 260)
+AuraGlow.BackgroundColor3 = Color3.fromRGB(34, 197, 94)
+AuraGlow.BackgroundTransparency = 0.84
+AuraGlow.BorderSizePixel = 0
+AuraGlow.ZIndex = 3
+AuraGlow.Parent = sg
+addCorner(AuraGlow, 30)
+
+task.spawn(function()
+	while AuraGlow.Parent do
+		local tOut = TweenService:Create(AuraGlow, TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+			Size = UDim2.new(0, 366, 0, 272),
+			BackgroundTransparency = 0.78
+		})
+		tOut:Play()
+		tOut.Completed:Wait()
+
+		local tIn = TweenService:Create(AuraGlow, TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+			Size = UDim2.new(0, 350, 0, 256),
+			BackgroundTransparency = 0.87
+		})
+		tIn:Play()
+		tIn.Completed:Wait()
+	end
+end)
+
+TweenService:Create(Card, TweenInfo.new(0.38, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+	Size = UDim2.new(0, 330, 0, 236)
+}):Play()
+
+local CardStroke = Instance.new("UIStroke")
+CardStroke.Thickness = 2
+CardStroke.Color = Color3.fromRGB(255, 255, 255)
+CardStroke.Parent = Card
+
+local CardGlowGrad = Instance.new("UIGradient")
+CardGlowGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(34, 197, 94)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(132, 204, 22)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(250, 204, 21))
+})
+CardGlowGrad.Parent = CardStroke
+
+local dragging, dragStart, startPos = false, nil, nil
+Card.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = Card.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		local nextPos = UDim2.new(
+			startPos.X.Scale,
+			startPos.X.Offset + delta.X,
+			startPos.Y.Scale,
+			startPos.Y.Offset + delta.Y
+		)
+		Card.Position = nextPos
+		AuraGlow.Position = nextPos
+	end
+end)
+
+local InputBoxWrap = Instance.new("Frame")
+InputBoxWrap.Position = UDim2.new(0.5, 0, 0, 24)
+InputBoxWrap.AnchorPoint = Vector2.new(0.5, 0)
+InputBoxWrap.Size = UDim2.new(0, 286, 0, 44)
+InputBoxWrap.BackgroundColor3 = Color3.fromRGB(16, 22, 18)
+InputBoxWrap.ZIndex = 7
+InputBoxWrap.Parent = Card
+addCorner(InputBoxWrap, 12)
+
+local InputStroke = Instance.new("UIStroke")
+InputStroke.Thickness = 1.6
+InputStroke.Color = Color3.fromRGB(74, 222, 128)
+InputStroke.Transparency = 0.25
+InputStroke.Parent = InputBoxWrap
+
+local KeyBox = Instance.new("TextBox")
+KeyBox.BackgroundTransparency = 1
+KeyBox.Size = UDim2.new(1, -20, 1, 0)
+KeyBox.Position = UDim2.new(0, 10, 0, 0)
+KeyBox.Font = Enum.Font.GothamMedium
+KeyBox.PlaceholderText = "Nhập Key tại đây..."
+KeyBox.PlaceholderColor3 = Color3.fromRGB(148, 163, 184)
+KeyBox.Text = ""
+KeyBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+KeyBox.TextSize = 14
+KeyBox.ClearTextOnFocus = false
+KeyBox.ZIndex = 8
+KeyBox.Parent = InputBoxWrap
+
+KeyBox.Focused:Connect(function()
+	TweenService:Create(InputBoxWrap, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = UDim2.new(0, 290, 0, 46),
+		BackgroundColor3 = Color3.fromRGB(20, 30, 24)
+	}):Play()
+	TweenService:Create(InputStroke, TweenInfo.new(0.16), {
+		Thickness = 2.2,
+		Transparency = 0.05,
+		Color = Color3.fromRGB(134, 239, 172)
+	}):Play()
+end)
+
+KeyBox.FocusLost:Connect(function()
+	TweenService:Create(InputBoxWrap, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = UDim2.new(0, 286, 0, 44),
+		BackgroundColor3 = Color3.fromRGB(16, 22, 18)
+	}):Play()
+	TweenService:Create(InputStroke, TweenInfo.new(0.16), {
+		Thickness = 1.6,
+		Transparency = 0.25,
+		Color = Color3.fromRGB(74, 222, 128)
+	}):Play()
+end)
+
+local VerifyBtn = Instance.new("TextButton")
+VerifyBtn.Position = UDim2.new(0.5, 0, 0, 80)
+VerifyBtn.AnchorPoint = Vector2.new(0.5, 0)
+VerifyBtn.Size = UDim2.new(0, 286, 0, 46)
+VerifyBtn.BackgroundColor3 = Color3.fromRGB(34, 197, 94)
+VerifyBtn.AutoButtonColor = false
+VerifyBtn.Font = Enum.Font.GothamBlack
+VerifyBtn.Text = "XÁC MINH"
+VerifyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+VerifyBtn.TextSize = 16
+VerifyBtn.ClipsDescendants = true
+VerifyBtn.ZIndex = 7
+VerifyBtn.Parent = Card
+addCorner(VerifyBtn, 12)
+
+local VerifyGrad = Instance.new("UIGradient")
+VerifyGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(22, 163, 74)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(74, 222, 128)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(22, 163, 74))
+})
+VerifyGrad.Parent = VerifyBtn
+
+local VerifyStroke = Instance.new("UIStroke")
+VerifyStroke.Thickness = 1.5
+VerifyStroke.Color = Color3.fromRGB(187, 247, 208)
+VerifyStroke.Transparency = 0.35
+VerifyStroke.Parent = VerifyBtn
+attachPressEffect(VerifyBtn, VerifyStroke, 0.35)
+
+local GetKeyBtn = Instance.new("TextButton")
+GetKeyBtn.Position = UDim2.new(0, 22, 0, 138)
+GetKeyBtn.Size = UDim2.new(0, 137, 0, 40)
+GetKeyBtn.BackgroundColor3 = Color3.fromRGB(36, 39, 49)
+GetKeyBtn.AutoButtonColor = false
+GetKeyBtn.Font = Enum.Font.GothamBold
+GetKeyBtn.Text = "🔑  GET KEY"
+GetKeyBtn.TextColor3 = Color3.fromRGB(241, 245, 249)
+GetKeyBtn.TextSize = 12
+GetKeyBtn.ZIndex = 7
+GetKeyBtn.Parent = Card
+addCorner(GetKeyBtn, 11)
+
+local GetKeyStroke = Instance.new("UIStroke")
+GetKeyStroke.Thickness = 1.2
+GetKeyStroke.Color = Color3.fromRGB(100, 116, 139)
+GetKeyStroke.Transparency = 0.45
+GetKeyStroke.Parent = GetKeyBtn
+attachPressEffect(GetKeyBtn, GetKeyStroke, 0.45)
+
+local DiscordBtn = Instance.new("TextButton")
+DiscordBtn.Position = UDim2.new(1, -22, 0, 138)
+DiscordBtn.AnchorPoint = Vector2.new(1, 0)
+DiscordBtn.Size = UDim2.new(0, 137, 0, 40)
+DiscordBtn.BackgroundColor3 = Color3.fromRGB(36, 39, 49)
+DiscordBtn.AutoButtonColor = false
+DiscordBtn.Font = Enum.Font.GothamBold
+DiscordBtn.Text = "💬  VÀO DISCORD"
+DiscordBtn.TextColor3 = Color3.fromRGB(241, 245, 249)
+DiscordBtn.TextSize = 12
+DiscordBtn.ZIndex = 7
+DiscordBtn.Parent = Card
+addCorner(DiscordBtn, 11)
+
+local DiscordStroke = Instance.new("UIStroke")
+DiscordStroke.Thickness = 1.2
+DiscordStroke.Color = Color3.fromRGB(100, 116, 139)
+DiscordStroke.Transparency = 0.45
+DiscordStroke.Parent = DiscordBtn
+attachPressEffect(DiscordBtn, DiscordStroke, 0.45)
+
+local StatusLbl = Instance.new("TextLabel")
+StatusLbl.BackgroundTransparency = 1
+StatusLbl.Position = UDim2.new(0.5, 0, 0, 188)
+StatusLbl.AnchorPoint = Vector2.new(0.5, 0)
+StatusLbl.Size = UDim2.new(1, -24, 0, 32)
+StatusLbl.Font = Enum.Font.GothamMedium
+StatusLbl.Text = "Key có hiệu lực 15h • Nhập key để mở"
+StatusLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
+StatusLbl.TextSize = 12
+StatusLbl.TextWrapped = true
+StatusLbl.ZIndex = 7
+StatusLbl.Parent = Card
+
+RunService.Heartbeat:Connect(function(dt)
+	if not sg.Parent then return end
+	CardGlowGrad.Rotation = (CardGlowGrad.Rotation + dt * 55) % 360
+	TitleGrad.Rotation = (TitleGrad.Rotation + dt * 32) % 360
+end)
+
+GetKeyBtn.MouseButton1Click:Connect(function()
+	if copyText(GET_KEY_LINK) then
+		StatusLbl.TextColor3 = Color3.fromRGB(134, 239, 172)
+		StatusLbl.Text = "Đã copy link Get Key! Dán vào trình duyệt."
+	else
+		StatusLbl.TextColor3 = Color3.fromRGB(250, 204, 21)
+		StatusLbl.Text = "Link Get Key: " .. GET_KEY_LINK
+	end
+end)
+
+DiscordBtn.MouseButton1Click:Connect(function()
+	if copyText(DISCORD_LINK) then
+		StatusLbl.TextColor3 = Color3.fromRGB(134, 239, 172)
+		StatusLbl.Text = "Đã copy link Discord AzhLam!"
+	else
+		StatusLbl.TextColor3 = Color3.fromRGB(250, 204, 21)
+		StatusLbl.Text = "Discord: " .. DISCORD_LINK
+	end
+end)
+
+VerifyBtn.MouseButton1Click:Connect(function()
+	local entered = KeyBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
+	if entered == REQUIRED_KEY then
+		saveKeySession(entered)
+		local left = getRemainingSessionSeconds()
+		StatusLbl.TextColor3 = Color3.fromRGB(74, 222, 128)
+		StatusLbl.Text = left > 0
+			and ("Hợp lệ (còn " .. formatCountdown(left) .. ")! Đang mở...")
+			or "Key hợp lệ! Đang mở AzhLam Hub..."
+
+		TweenService:Create(DimBackdrop, TweenInfo.new(0.25), { BackgroundTransparency = 1 }):Play()
+		local fadeOut = TweenService:Create(Card, TweenInfo.new(0.25), {
+			Size = UDim2.new(0, 10, 0, 10),
+			BackgroundTransparency = 1
+		})
+		fadeOut:Play()
+		fadeOut.Completed:Wait()
+		sg:Destroy()
+		runMainScript()
+	else
+		InputStroke.Color = Color3.fromRGB(248, 113, 113)
+		StatusLbl.TextColor3 = Color3.fromRGB(248, 113, 113)
+		StatusLbl.Text = "Sai key rồi! Bấm GET KEY hoặc VÀO DISCORD."
+		task.delay(1.2, function()
+			if InputStroke then
+				InputStroke.Color = Color3.fromRGB(74, 222, 128)
+			end
+		end)
+	end
+end)
